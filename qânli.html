@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Phần mềm Quản lý Học sinh</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts - Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        .container {
+            max-width: 1200px;
+        }
+    </style>
+</head>
+<body class="bg-gray-100 min-h-screen p-4 md:p-8">
+
+    <div id="loading-screen" class="fixed inset-0 bg-white bg-opacity-70 flex items-center justify-center z-50">
+        <div class="text-xl font-semibold text-gray-700">Đang tải...</div>
+    </div>
+
+    <div id="main-app" class="container mx-auto p-4 md:p-8 bg-white rounded-xl shadow-lg hidden">
+        <header class="mb-8">
+            <h1 class="text-4xl md:text-5xl font-bold text-gray-800 text-center mb-2">Phần mềm Quản lý Học sinh</h1>
+            <p id="user-info" class="text-center text-sm text-gray-500 italic"></p>
+        </header>
+
+        <!-- Tab Navigation -->
+        <div class="border-b border-gray-200">
+            <nav class="-mb-px flex space-x-4 md:space-x-8" aria-label="Tabs">
+                <button data-tab="students" class="tab-button border-b-2 py-4 px-1 text-center text-sm md:text-base font-medium rounded-t-lg border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 transition-colors duration-200">
+                    <span class="block">Quản lý Học sinh</span>
+                </button>
+                <button data-tab="discipline" class="tab-button border-b-2 py-4 px-1 text-center text-sm md:text-base font-medium rounded-t-lg border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 transition-colors duration-200">
+                    <span class="block">Quản lý Nề nếp</span>
+                </button>
+                <button data-tab="cleaning" class="tab-button border-b-2 py-4 px-1 text-center text-sm md:text-base font-medium rounded-t-lg border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 transition-colors duration-200">
+                    <span class="block">Phân công Vệ sinh</span>
+                </button>
+                <button data-tab="funds" class="tab-button border-b-2 py-4 px-1 text-center text-sm md:text-base font-medium rounded-t-lg border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300 transition-colors duration-200">
+                    <span class="block">Quản lý Quỹ</span>
+                </button>
+            </nav>
+        </div>
+
+        <!-- Tab Content -->
+        <div id="content-area" class="mt-8">
+            <!-- Content will be injected here by JavaScript -->
+        </div>
+
+        <!-- Modal for Add/Edit -->
+        <div id="modal-container" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black bg-opacity-50 transition-opacity duration-300">
+            <div id="modal-content" class="bg-white rounded-xl shadow-2xl p-6 w-full max-w-md transform scale-95 transition-transform duration-300">
+                <!-- Modal content will be dynamically generated -->
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Firebase SDKs -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, collection, addDoc, getDocs, onSnapshot, doc, updateDoc, deleteDoc, query, where, setDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        
+        // Set Firebase debug log level
+        setLogLevel('Debug');
+
+        // Global variables for Firebase configuration
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // --- Firebase Initialization ---
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+        
+        let userId = null;
+        let isAuthReady = false;
+
+        // Data collections
+        let studentsCollectionRef;
+        let disciplineIssuesCollectionRef;
+        let bonusPointsCollectionRef; // New collection for bonus points
+        let cleaningAssignmentsCollectionRef;
+        let fundTransactionsCollectionRef;
+
+        // UI Elements
+        const loadingScreen = document.getElementById('loading-screen');
+        const mainApp = document.getElementById('main-app');
+        const contentArea = document.getElementById('content-area');
+        const modalContainer = document.getElementById('modal-container');
+        const modalContent = document.getElementById('modal-content');
+        const userInfoEl = document.getElementById('user-info');
+        const tabButtons = document.querySelectorAll('.tab-button');
+
+        // State variables
+        let students = [];
+        let disciplineIssues = [];
+        let bonusPoints = []; // New state variable
+        let cleaningAssignments = [];
+        let fundTransactions = [];
+
+        // --- Utility Functions ---
+        function showModal(content) {
+            modalContent.innerHTML = content;
+            modalContainer.classList.remove('hidden');
+            modalContainer.classList.add('flex');
+            // Animate
+            setTimeout(() => {
+                modalContent.classList.remove('scale-95');
+                modalContent.classList.add('scale-100');
+            }, 10);
+        }
+
+        function hideModal() {
+            modalContent.classList.remove('scale-100');
+            modalContent.classList.add('scale-95');
+            setTimeout(() => {
+                modalContainer.classList.remove('flex');
+                modalContainer.classList.add('hidden');
+                modalContent.innerHTML = '';
+            }, 300);
+        }
+
+        function formatDate(timestamp) {
+            const date = timestamp.toDate();
+            const day = String(date.getDate()).padStart(2, '0');
+            const month = String(date.getMonth() + 1).padStart(2, '0');
+            const year = date.getFullYear();
+            return `${day}/${month}/${year}`;
+        }
+        
+        // Function to get the week number of the year
+        function getWeekNumber(d) {
+            d = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+            d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+            const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+            const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+            return weekNo;
+        }
+        
+        // Custom messagebox for a better user experience
+        const messagebox = {
+            alert(message) {
+                const messageHtml = `
+                    <div class="bg-white rounded-xl shadow-2xl p-6 w-full max-w-sm">
+                        <h3 class="text-xl font-bold mb-4">Thông báo</h3>
+                        <p class="mb-4">${message}</p>
+                        <div class="flex justify-end">
+                            <button id="modal-ok-btn" class="py-2 px-4 bg-blue-500 text-white rounded-md shadow-sm font-medium hover:bg-blue-600 focus:outline-none">OK</button>
+                        </div>
+                    </div>
+                `;
+                showModal(messageHtml);
+                document.getElementById('modal-ok-btn').addEventListener('click', hideModal);
+            },
+            confirm(message, onConfirm) {
+                const confirmHtml = `
+                    <div class="bg-white rounded-xl shadow-2xl p-6 w-full max-w-sm">
+                        <h3 class="text-xl font-bold mb-4">Xác nhận</h3>
+                        <p class="mb-4">${message}</p>
+                        <div class="flex justify-end space-x-2">
+                            <button id="modal-cancel-btn" class="py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none">Hủy</button>
+                            <button id="modal-confirm-btn" class="py-2 px-4 bg-red-500 text-white rounded-md shadow-sm text-sm font-medium hover:bg-red-600 focus:outline-none">Xác nhận</button>
+                        </div>
+                    </div>
+                `;
+                showModal(confirmHtml);
+                document.getElementById('modal-cancel-btn').addEventListener('click', hideModal);
+                document.getElementById('modal-confirm-btn').addEventListener('click', () => {
+                    onConfirm();
+                    hideModal();
+                });
+            }
+        };
+
+
+        // --- Core Application Logic ---
+        function renderContent(tab) {
+            if (!isAuthReady) return;
+            const activeTabButton = document.querySelector(`.tab-button[data-tab="${tab}"]`);
+            tabButtons.forEach(btn => btn.classList.remove('border-blue-500', 'text-blue-600'));
+            activeTabButton.classList.add('border-blue-500', 'text-blue-600');
+
+            switch (tab) {
+                case 'students':
+                    renderStudentsTab();
+                    break;
+                case 'discipline':
+                    renderDisciplineTab();
+                    break;
+                case 'cleaning':
+                    renderCleaningTab();
+                    break;
+                case 'funds':
+                    renderFundsTab();
+                    break;
+            }
+        }
+
+        // --- Tab: Quản lý Học sinh ---
+        function renderStudentsTab() {
+            contentArea.innerHTML = `
+                <div class="mb-6 flex justify-between items-center">
+                    <h2 class="text-2xl font-bold text-gray-800">Danh sách Học sinh</h2>
+                    <button id="add-student-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-200 shadow-md">
+                        Thêm Học sinh
+                    </button>
+                </div>
+                <div class="overflow-x-auto rounded-lg shadow-sm">
+                    <table class="min-w-full bg-white rounded-xl">
+                        <thead>
+                            <tr class="bg-gray-200 text-left text-gray-600 font-semibold uppercase text-sm">
+                                <th class="py-3 px-4">Tên HS</th>
+                                <th class="py-3 px-4">Lớp</th>
+                                <th class="py-3 px-4 text-center">Điểm Nề nếp</th>
+                                <th class="py-3 px-4 text-center">Hành động</th>
+                            </tr>
+                        </thead>
+                        <tbody id="students-table-body" class="text-gray-700">
+                            <!-- Student rows will be injected here -->
+                        </tbody>
+                    </table>
+                </div>
+            `;
+            const tableBody = document.getElementById('students-table-body');
+            students.forEach(student => {
+                const tr = document.createElement('tr');
+                tr.className = "border-b last:border-0 hover:bg-gray-50";
+                tr.innerHTML = `
+                    <td class="py-3 px-4">${student.name}</td>
+                    <td class="py-3 px-4">${student.class}</td>
+                    <td class="py-3 px-4 text-center">${student.disciplinePoints}</td>
+                    <td class="py-3 px-4 flex justify-center space-x-2">
+                        <button data-id="${student.id}" class="edit-student-btn text-blue-500 hover:text-blue-700">
+                           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                        </button>
+                        <button data-id="${student.id}" class="delete-student-btn text-red-500 hover:text-red-700">
+                           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                    </td>
+                `;
+                tableBody.appendChild(tr);
+            });
+            document.getElementById('add-student-btn').addEventListener('click', () => showAddEditStudentModal());
+            tableBody.addEventListener('click', async (e) => {
+                const target = e.target.closest('button');
+                if (!target) return;
+                const id = target.dataset.id;
+                if (target.classList.contains('edit-student-btn')) {
+                    const studentToEdit = students.find(s => s.id === id);
+                    showAddEditStudentModal(studentToEdit);
+                } else if (target.classList.contains('delete-student-btn')) {
+                    messagebox.confirm("Bạn có chắc chắn muốn xóa học sinh này?", async () => {
+                        await deleteDoc(doc(studentsCollectionRef, id));
+                    });
+                }
+            });
+        }
+
+        function showAddEditStudentModal(student = null) {
+            const isEdit = !!student;
+            const title = isEdit ? 'Sửa thông tin Học sinh' : 'Thêm Học sinh mới';
+            const formHtml = `
+                <h3 class="text-xl font-bold mb-4">${title}</h3>
+                <form id="student-form" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Tên học sinh</label>
+                        <input type="text" id="student-name" value="${isEdit ? student.name : ''}" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Lớp</label>
+                        <input type="text" id="student-class" value="${isEdit ? student.class : ''}" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div class="flex justify-end space-x-2">
+                        <button type="button" id="modal-cancel-btn" class="py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none">Hủy</button>
+                        <button type="submit" class="py-2 px-4 bg-blue-500 text-white rounded-md shadow-sm text-sm font-medium hover:bg-blue-600 focus:outline-none">Lưu</button>
+                    </div>
+                </form>
+            `;
+            showModal(formHtml);
+            document.getElementById('modal-cancel-btn').addEventListener('click', hideModal);
+
+            document.getElementById('student-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const name = document.getElementById('student-name').value;
+                const studentClass = document.getElementById('student-class').value;
+
+                if (isEdit) {
+                    await updateDoc(doc(studentsCollectionRef, student.id), { name, class: studentClass });
+                } else {
+                    await addDoc(studentsCollectionRef, {
+                        name,
+                        class: studentClass,
+                        disciplinePoints: 100 // Starting point for new students
+                    });
+                }
+                hideModal();
+            });
+        }
+        
+        // --- Tab: Quản lý Nề nếp ---
+        function renderDisciplineTab() {
+            contentArea.innerHTML = `
+                <div class="mb-6">
+                    <h2 class="text-2xl font-bold text-gray-800">Quản lý Nề nếp</h2>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
+                    <!-- Column for predefined issues -->
+                    <div class="bg-white rounded-xl shadow-sm p-6">
+                        <div class="mb-4 flex justify-between items-center">
+                            <h3 class="text-xl font-bold">Danh sách Lỗi</h3>
+                            <button id="add-issue-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-200 shadow-md">
+                                Thêm Lỗi
+                            </button>
+                        </div>
+                        <div id="issue-list" class="space-y-2">
+                            <!-- Issues will be injected here -->
+                        </div>
+                    </div>
+                    <!-- Column for recording new violations -->
+                    <div class="bg-white rounded-xl shadow-sm p-6">
+                        <div class="mb-4 flex justify-between items-center">
+                            <h3 class="text-xl font-bold">Ghi nhận cho Học sinh</h3>
+                            <button id="add-bonus-btn" class="bg-green-500 hover:bg-green-600 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-200 shadow-md">
+                                Cộng điểm
+                            </button>
+                        </div>
+                        <form id="record-violation-form" class="space-y-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700">Chọn Học sinh</label>
+                                <select id="student-select" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                                    <option value="">-- Chọn học sinh --</option>
+                                    ${students.map(s => `<option value="${s.id}">${s.name} (${s.class})</option>`).join('')}
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700">Chọn Lỗi</label>
+                                <select id="issue-select" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                                    <option value="">-- Chọn lỗi --</option>
+                                    ${disciplineIssues.map(i => `<option value="${i.id}">${i.name} (-${i.points} điểm)</option>`).join('')}
+                                </select>
+                            </div>
+                            <div class="flex justify-end">
+                                <button type="submit" class="py-2 px-4 bg-red-500 text-white rounded-md shadow-sm font-medium hover:bg-red-600 focus:outline-none">Trừ điểm</button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            `;
+            const issueList = document.getElementById('issue-list');
+            disciplineIssues.forEach(issue => {
+                const div = document.createElement('div');
+                div.className = "p-3 bg-gray-100 rounded-lg flex justify-between items-center";
+                div.innerHTML = `
+                    <span class="text-gray-800">${issue.name}</span>
+                    <span class="text-red-500 font-semibold">- ${issue.points} điểm</span>
+                    <div class="flex space-x-2">
+                        <button data-id="${issue.id}" class="edit-issue-btn text-blue-500 hover:text-blue-700">
+                           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                        </button>
+                        <button data-id="${issue.id}" class="delete-issue-btn text-red-500 hover:text-red-700">
+                           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                    </div>
+                `;
+                issueList.appendChild(div);
+            });
+            document.getElementById('add-issue-btn').addEventListener('click', () => showAddEditIssueModal());
+            issueList.addEventListener('click', async (e) => {
+                const target = e.target.closest('button');
+                if (!target) return;
+                const id = target.dataset.id;
+                if (target.classList.contains('edit-issue-btn')) {
+                    const issueToEdit = disciplineIssues.find(i => i.id === id);
+                    showAddEditIssueModal(issueToEdit);
+                } else if (target.classList.contains('delete-issue-btn')) {
+                    messagebox.confirm("Bạn có chắc chắn muốn xóa lỗi này?", async () => {
+                        await deleteDoc(doc(disciplineIssuesCollectionRef, id));
+                    });
+                }
+            });
+
+            document.getElementById('add-bonus-btn').addEventListener('click', () => showAddBonusPointsModal());
+            document.getElementById('record-violation-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const studentId = document.getElementById('student-select').value;
+                const issueId = document.getElementById('issue-select').value;
+                if (!studentId || !issueId) {
+                    messagebox.alert("Vui lòng chọn học sinh và lỗi.");
+                    return;
+                }
+                const student = students.find(s => s.id === studentId);
+                const issue = disciplineIssues.find(i => i.id === issueId);
+                if (student && issue) {
+                    const newPoints = student.disciplinePoints - issue.points;
+                    await updateDoc(doc(studentsCollectionRef, studentId), { disciplinePoints: newPoints });
+                    messagebox.alert(`Đã trừ ${issue.points} điểm của học sinh ${student.name}.`);
+                }
+            });
+        }
+
+        function showAddEditIssueModal(issue = null) {
+            const isEdit = !!issue;
+            const title = isEdit ? 'Sửa Lỗi Nề nếp' : 'Thêm Lỗi Nề nếp mới';
+            const formHtml = `
+                <h3 class="text-xl font-bold mb-4">${title}</h3>
+                <form id="issue-form" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Tên Lỗi</label>
+                        <input type="text" id="issue-name" value="${isEdit ? issue.name : ''}" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Điểm trừ</label>
+                        <input type="number" id="issue-points" value="${isEdit ? issue.points : ''}" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div class="flex justify-end space-x-2">
+                        <button type="button" id="modal-cancel-btn" class="py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none">Hủy</button>
+                        <button type="submit" class="py-2 px-4 bg-blue-500 text-white rounded-md shadow-sm text-sm font-medium hover:bg-blue-600 focus:outline-none">Lưu</button>
+                    </div>
+                </form>
+            `;
+            showModal(formHtml);
+            document.getElementById('modal-cancel-btn').addEventListener('click', hideModal);
+            document.getElementById('issue-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const name = document.getElementById('issue-name').value;
+                const points = parseInt(document.getElementById('issue-points').value, 10);
+                if (isEdit) {
+                    await updateDoc(doc(disciplineIssuesCollectionRef, issue.id), { name, points });
+                } else {
+                    await addDoc(disciplineIssuesCollectionRef, { name, points });
+                }
+                hideModal();
+            });
+        }
+        
+        function showAddBonusPointsModal() {
+            const formHtml = `
+                <h3 class="text-xl font-bold mb-4">Cộng điểm Thưởng</h3>
+                <form id="bonus-form" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Chọn Học sinh</label>
+                        <select id="bonus-student-select" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                            <option value="">-- Chọn học sinh --</option>
+                            ${students.map(s => `<option value="${s.id}">${s.name} (${s.class})</option>`).join('')}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Số điểm cộng</label>
+                        <input type="number" id="bonus-points" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Lý do</label>
+                        <textarea id="bonus-reason" rows="3" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"></textarea>
+                    </div>
+                    <div class="flex justify-end space-x-2">
+                        <button type="button" id="modal-cancel-btn" class="py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none">Hủy</button>
+                        <button type="submit" class="py-2 px-4 bg-green-500 text-white rounded-md shadow-sm text-sm font-medium hover:bg-green-600 focus:outline-none">Cộng điểm</button>
+                    </div>
+                </form>
+            `;
+            showModal(formHtml);
+            document.getElementById('modal-cancel-btn').addEventListener('click', hideModal);
+            document.getElementById('bonus-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const studentId = document.getElementById('bonus-student-select').value;
+                const points = parseInt(document.getElementById('bonus-points').value, 10);
+                const reason = document.getElementById('bonus-reason').value;
+
+                if (!studentId || isNaN(points) || !reason) {
+                    messagebox.alert("Vui lòng điền đầy đủ thông tin.");
+                    return;
+                }
+
+                const student = students.find(s => s.id === studentId);
+                if (student) {
+                    const newPoints = student.disciplinePoints + points;
+                    await updateDoc(doc(studentsCollectionRef, studentId), { disciplinePoints: newPoints });
+                    messagebox.alert(`Đã cộng ${points} điểm cho học sinh ${student.name}.`);
+                }
+                hideModal();
+            });
+        }
+
+
+        // --- Tab: Phân công Vệ sinh ---
+        function renderCleaningTab() {
+            contentArea.innerHTML = `
+                <div class="mb-6 flex justify-between items-center">
+                    <h2 class="text-2xl font-bold text-gray-800">Phân công Vệ sinh</h2>
+                    <button id="add-assignment-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-200 shadow-md">
+                        Thêm Phân công
+                    </button>
+                </div>
+                <div class="overflow-x-auto rounded-lg shadow-sm">
+                    <table class="min-w-full bg-white rounded-xl">
+                        <thead>
+                            <tr class="bg-gray-200 text-left text-gray-600 font-semibold uppercase text-sm">
+                                <th class="py-3 px-4">Tuần</th>
+                                <th class="py-3 px-4">Tổ</th>
+                                <th class="py-3 px-4">Công việc</th>
+                                <th class="py-3 px-4 text-center">Hành động</th>
+                            </tr>
+                        </thead>
+                        <tbody id="cleaning-table-body" class="text-gray-700">
+                            <!-- Cleaning assignment rows will be injected here -->
+                        </tbody>
+                    </table>
+                </div>
+            `;
+            const tableBody = document.getElementById('cleaning-table-body');
+            cleaningAssignments.forEach(assignment => {
+                const tr = document.createElement('tr');
+                tr.className = "border-b last:border-0 hover:bg-gray-50";
+                tr.innerHTML = `
+                    <td class="py-3 px-4">Tuần ${assignment.week}</td>
+                    <td class="py-3 px-4">${assignment.group}</td>
+                    <td class="py-3 px-4">${assignment.task}</td>
+                    <td class="py-3 px-4 flex justify-center space-x-2">
+                        <button data-id="${assignment.id}" class="delete-assignment-btn text-red-500 hover:text-red-700">
+                           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                    </td>
+                `;
+                tableBody.appendChild(tr);
+            });
+            document.getElementById('add-assignment-btn').addEventListener('click', () => showAddAssignmentModal());
+            tableBody.addEventListener('click', async (e) => {
+                const target = e.target.closest('button');
+                if (!target) return;
+                const id = target.dataset.id;
+                if (target.classList.contains('delete-assignment-btn')) {
+                    messagebox.confirm("Bạn có chắc chắn muốn xóa phân công này?", async () => {
+                        await deleteDoc(doc(cleaningAssignmentsCollectionRef, id));
+                    });
+                }
+            });
+        }
+
+        function showAddAssignmentModal() {
+            const currentWeek = getWeekNumber(new Date());
+            const formHtml = `
+                <h3 class="text-xl font-bold mb-4">Thêm Phân công Vệ sinh</h3>
+                <form id="assignment-form" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Tuần</label>
+                        <input type="number" id="assignment-week" value="${currentWeek}" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Tổ</label>
+                        <input type="text" id="assignment-group" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Công việc</label>
+                        <textarea id="assignment-task" rows="3" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"></textarea>
+                    </div>
+                    <div class="flex justify-end space-x-2">
+                        <button type="button" id="modal-cancel-btn" class="py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none">Hủy</button>
+                        <button type="submit" class="py-2 px-4 bg-blue-500 text-white rounded-md shadow-sm text-sm font-medium hover:bg-blue-600 focus:outline-none">Lưu</button>
+                    </div>
+                </form>
+            `;
+            showModal(formHtml);
+            document.getElementById('modal-cancel-btn').addEventListener('click', hideModal);
+            document.getElementById('assignment-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const week = parseInt(document.getElementById('assignment-week').value, 10);
+                const group = document.getElementById('assignment-group').value;
+                const task = document.getElementById('assignment-task').value;
+                await addDoc(cleaningAssignmentsCollectionRef, { week, group, task });
+                hideModal();
+            });
+        }
+
+        // --- Tab: Quản lý Quỹ ---
+        function renderFundsTab() {
+            contentArea.innerHTML = `
+                <div class="mb-6 flex justify-between items-center">
+                    <h2 class="text-2xl font-bold text-gray-800">Quản lý Quỹ</h2>
+                    <div class="flex space-x-2">
+                        <button id="add-fund-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold py-2 px-4 rounded-xl transition-colors duration-200 shadow-md">
+                            Thêm Thu/Chi
+                        </button>
+                    </div>
+                </div>
+                <div class="mb-6 flex items-center space-x-4">
+                    <label class="text-gray-700">Lọc theo Tuần:</label>
+                    <input type="number" id="week-filter" value="${getWeekNumber(new Date())}" class="w-24 px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    <button id="export-btn" class="py-2 px-4 bg-green-500 text-white rounded-md shadow-sm font-medium hover:bg-green-600 focus:outline-none">
+                        Xuất báo cáo
+                    </button>
+                </div>
+                <div id="fund-summary" class="bg-gray-200 p-4 rounded-lg mb-6 hidden">
+                    <h3 class="text-lg font-bold">Báo cáo Quỹ lớp Tuần <span id="summary-week"></span></h3>
+                    <p>Tổng thu: <span id="total-income" class="font-semibold text-green-600"></span></p>
+                    <p>Tổng chi: <span id="total-expense" class="font-semibold text-red-600"></span></p>
+                    <p>Số dư: <span id="balance" class="font-semibold"></span></p>
+                </div>
+                <div class="overflow-x-auto rounded-lg shadow-sm">
+                    <table class="min-w-full bg-white rounded-xl">
+                        <thead>
+                            <tr class="bg-gray-200 text-left text-gray-600 font-semibold uppercase text-sm">
+                                <th class="py-3 px-4">Ngày</th>
+                                <th class="py-3 px-4">Loại</th>
+                                <th class="py-3 px-4">Số Tiền</th>
+                                <th class="py-3 px-4">Mô Tả</th>
+                                <th class="py-3 px-4 text-center">Hành động</th>
+                            </tr>
+                        </thead>
+                        <tbody id="funds-table-body" class="text-gray-700">
+                            <!-- Fund transaction rows will be injected here -->
+                        </tbody>
+                    </table>
+                </div>
+            `;
+            const tableBody = document.getElementById('funds-table-body');
+            fundTransactions.forEach(transaction => {
+                const tr = document.createElement('tr');
+                tr.className = "border-b last:border-0 hover:bg-gray-50";
+                const amountClass = transaction.type === 'income' ? 'text-green-600' : 'text-red-600';
+                const typeText = transaction.type === 'income' ? 'Thu' : 'Chi';
+                tr.innerHTML = `
+                    <td class="py-3 px-4">${formatDate(transaction.date)}</td>
+                    <td class="py-3 px-4">${typeText}</td>
+                    <td class="py-3 px-4 ${amountClass}">${transaction.amount.toLocaleString('vi-VN')} VNĐ</td>
+                    <td class="py-3 px-4">${transaction.description}</td>
+                    <td class="py-3 px-4 flex justify-center space-x-2">
+                        <button data-id="${transaction.id}" class="delete-fund-btn text-red-500 hover:text-red-700">
+                           <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"></path><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                        </button>
+                    </td>
+                `;
+                tableBody.appendChild(tr);
+            });
+            document.getElementById('add-fund-btn').addEventListener('click', () => showAddFundModal());
+            tableBody.addEventListener('click', async (e) => {
+                const target = e.target.closest('button');
+                if (!target) return;
+                const id = target.dataset.id;
+                if (target.classList.contains('delete-fund-btn')) {
+                    messagebox.confirm("Bạn có chắc chắn muốn xóa giao dịch này?", async () => {
+                        await deleteDoc(doc(fundTransactionsCollectionRef, id));
+                    });
+                }
+            });
+            document.getElementById('export-btn').addEventListener('click', () => exportWeeklyReport());
+        }
+
+        function showAddFundModal() {
+            const formHtml = `
+                <h3 class="text-xl font-bold mb-4">Thêm Giao dịch Quỹ</h3>
+                <form id="fund-form" class="space-y-4">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Loại giao dịch</label>
+                        <select id="fund-type" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                            <option value="income">Thu</option>
+                            <option value="expense">Chi</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Số tiền</label>
+                        <input type="number" id="fund-amount" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700">Mô tả</label>
+                        <textarea id="fund-description" rows="3" required class="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"></textarea>
+                    </div>
+                    <div class="flex justify-end space-x-2">
+                        <button type="button" id="modal-cancel-btn" class="py-2 px-4 border border-gray-300 rounded-md shadow-sm text-sm font-medium text-gray-700 hover:bg-gray-50 focus:outline-none">Hủy</button>
+                        <button type="submit" class="py-2 px-4 bg-blue-500 text-white rounded-md shadow-sm text-sm font-medium hover:bg-blue-600 focus:outline-none">Lưu</button>
+                    </div>
+                </form>
+            `;
+            showModal(formHtml);
+            document.getElementById('modal-cancel-btn').addEventListener('click', hideModal);
+            document.getElementById('fund-form').addEventListener('submit', async (e) => {
+                e.preventDefault();
+                const type = document.getElementById('fund-type').value;
+                const amount = parseInt(document.getElementById('fund-amount').value, 10);
+                const description = document.getElementById('fund-description').value;
+                await addDoc(fundTransactionsCollectionRef, {
+                    type,
+                    amount,
+                    description,
+                    date: new Date()
+                });
+                hideModal();
+            });
+        }
+        
+        async function exportWeeklyReport() {
+            const weekNumber = parseInt(document.getElementById('week-filter').value, 10);
+            if (isNaN(weekNumber)) {
+                messagebox.alert("Vui lòng nhập số tuần hợp lệ.");
+                return;
+            }
+
+            // Filter transactions for the specified week
+            const weeklyTransactions = fundTransactions.filter(t => getWeekNumber(t.date.toDate()) === weekNumber);
+
+            const totalIncome = weeklyTransactions.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0);
+            const totalExpense = weeklyTransactions.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
+            const balance = totalIncome - totalExpense;
+
+            document.getElementById('summary-week').textContent = weekNumber;
+            document.getElementById('total-income').textContent = `${totalIncome.toLocaleString('vi-VN')} VNĐ`;
+            document.getElementById('total-expense').textContent = `${totalExpense.toLocaleString('vi-VN')} VNĐ`;
+            document.getElementById('balance').textContent = `${balance.toLocaleString('vi-VN')} VNĐ`;
+            document.getElementById('fund-summary').classList.remove('hidden');
+        }
+
+        // --- Firebase Data Listeners ---
+        function setupListeners() {
+            if (!isAuthReady) return;
+            const appCollectionsPath = `artifacts/${appId}/public/data`;
+            studentsCollectionRef = collection(db, `${appCollectionsPath}/students`);
+            disciplineIssuesCollectionRef = collection(db, `${appCollectionsPath}/discipline_issues`);
+            bonusPointsCollectionRef = collection(db, `${appCollectionsPath}/bonus_points`);
+            cleaningAssignmentsCollectionRef = collection(db, `${appCollectionsPath}/cleaning_assignments`);
+            fundTransactionsCollectionRef = collection(db, `${appCollectionsPath}/fund_transactions`);
+
+            onSnapshot(studentsCollectionRef, (snapshot) => {
+                students = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const currentTab = document.querySelector('.tab-button.border-blue-500')?.dataset.tab || 'students';
+                renderContent(currentTab);
+            });
+            onSnapshot(disciplineIssuesCollectionRef, (snapshot) => {
+                disciplineIssues = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const currentTab = document.querySelector('.tab-button.border-blue-500')?.dataset.tab || 'students';
+                renderContent(currentTab);
+            });
+            onSnapshot(bonusPointsCollectionRef, (snapshot) => {
+                bonusPoints = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const currentTab = document.querySelector('.tab-button.border-blue-500')?.dataset.tab || 'students';
+                renderContent(currentTab);
+            });
+            onSnapshot(cleaningAssignmentsCollectionRef, (snapshot) => {
+                cleaningAssignments = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const currentTab = document.querySelector('.tab-button.border-blue-500')?.dataset.tab || 'students';
+                renderContent(currentTab);
+            });
+            onSnapshot(fundTransactionsCollectionRef, (snapshot) => {
+                fundTransactions = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const currentTab = document.querySelector('.tab-button.border-blue-500')?.dataset.tab || 'students';
+                renderContent(currentTab);
+            });
+        }
+
+        // --- Main App Initialization ---
+        async function startApp() {
+            try {
+                if (initialAuthToken) {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } else {
+                    await signInAnonymously(auth);
+                }
+            } catch (error) {
+                console.error("Firebase auth error:", error);
+            }
+        }
+        
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                userId = user.uid;
+                userInfoEl.textContent = `Mã người dùng: ${userId}`;
+                isAuthReady = true;
+                loadingScreen.classList.add('hidden');
+                mainApp.classList.remove('hidden');
+                setupListeners();
+                renderContent('students');
+            } else {
+                console.log("No user is signed in.");
+                isAuthReady = false;
+                // Re-attempt sign-in
+                startApp();
+            }
+        });
+
+        // Add event listeners for tab navigation
+        tabButtons.forEach(button => {
+            button.addEventListener('click', () => {
+                renderContent(button.dataset.tab);
+            });
+        });
+
+        // Close modal when clicking outside
+        modalContainer.addEventListener('click', (e) => {
+            if (e.target.id === 'modal-container') {
+                hideModal();
+            }
+        });
+
+        startApp();
+
+    </script>
+</body>
+</html>
